@@ -16,7 +16,7 @@ export const tryOnAccessory = async (
   try {
     const parts = [];
 
-    // 1. Adiciona a imagem do usuário (base)
+    // 1. Imagem do Usuário
     parts.push({
       inlineData: {
         mimeType: 'image/jpeg',
@@ -24,42 +24,53 @@ export const tryOnAccessory = async (
       },
     });
 
-    // 2. Processa e adiciona cada acessório selecionado
+    // 2. Imagens dos Acessórios
     const accessoryDescriptions: string[] = [];
     
     for (const acc of accessories) {
-        // Converte a URL do acessório para Base64
         const accBase64 = await urlToBase64(acc.imageUrl);
-        
         parts.push({
             inlineData: {
                 mimeType: 'image/jpeg',
                 data: accBase64,
             }
         });
-        
-        accessoryDescriptions.push(`${acc.type} chamado "${acc.name}"`);
+        accessoryDescriptions.push(`Type: ${acc.type}, Name: "${acc.name}"`);
     }
 
-    // 3. Monta o Prompt textual
+    // 3. Prompt VTO "Doppl Style" - Foco extremo em Fotorrealismo
     const promptText = `
-      A primeira imagem é a foto do usuário. As imagens subsequentes são acessórios de moda.
-      Sua tarefa é atuar como um provador virtual realista.
+      Act as a high-end Digital Retoucher and Virtual Try-On Engine for a luxury jewelry brand.
       
-      Adicione TODOS os seguintes itens à pessoa na primeira imagem:
-      ${accessoryDescriptions.map((desc, i) => `- Item ${i + 1}: ${desc}`).join('\n')}
+      INPUT:
+      - Image 1: The Model (User).
+      - Subsequent Images: The Jewelry Products.
+
+      GOAL:
+      Composite the jewelry onto the Model so perfectly that it looks like a raw photograph taken in a studio.
+
+      STRICT VISUAL RULES:
+      1. **NO HALLUCINATIONS**: Do not change the model's face, hair, makeup, or background. Only add the jewelry.
+      2. **MATERIAL PHYSICS**: 
+         - Gold must reflect the skin tone and ambient light.
+         - Diamonds/Zircons must have sharp, bright specular highlights (scintillation).
+      3. **SKIN INTERACTION**:
+         - Cast realistic shadows *under* the jewelry onto the skin.
+         - For rings: The metal must not look like a sticker; show slight skin compression if tight, or gaps if loose.
+         - For necklaces: It must drape naturally over clavicles and muscles.
+      4. **OCCLUSION**:
+         - If hair or clothing covers the area where jewelry sits, the jewelry must be hidden behind it.
       
-      Regras:
-      1. Posicione cada acessório em sua parte do corpo correta (anéis nos dedos, brincos nas orelhas, colares no pescoço, etc).
-      2. Mantenha a iluminação, sombras e o tom de pele da foto original.
-      3. A imagem final deve parecer uma fotografia real, não uma colagem.
-      4. Se houver mais de um anel, distribua-os esteticamente.
+      OUTPUT:
+      - Return ONLY the final image.
+      - Maintain original resolution and aspect ratio.
+      - The result must be indistinguishable from reality.
     `;
 
     parts.push({ text: promptText });
 
     const response = await ai.models.generateContent({
-      model: 'gemini-2.5-flash-image',
+      model: 'gemini-2.5-flash-image', // Modelo otimizado para tarefas visuais rápidas e precisas
       contents: {
         parts: parts,
       },
@@ -77,6 +88,6 @@ export const tryOnAccessory = async (
     throw new Error('Nenhuma imagem foi gerada na resposta.');
   } catch (error) {
     console.error('Erro ao chamar a API Gemini:', error);
-    throw new Error('Não foi possível aplicar os acessórios. Por favor, tente novamente.');
+    throw new Error('Não foi possível processar a imagem. Tente novamente em alguns instantes.');
   }
 };

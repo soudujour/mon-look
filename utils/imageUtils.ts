@@ -15,12 +15,27 @@ export const fileToBase64 = (file: File): Promise<string> => {
 };
 
 export const urlToBase64 = async (url: string): Promise<string> => {
+  const fetchWithProxy = async (targetUrl: string, useProxy: boolean) => {
+    const finalUrl = useProxy 
+      ? `https://api.allorigins.win/raw?url=${encodeURIComponent(targetUrl)}` 
+      : targetUrl;
+      
+    const response = await fetch(finalUrl);
+    if (!response.ok) throw new Error(`Status ${response.status}`);
+    return await response.blob();
+  };
+
   try {
-    const response = await fetch(url);
-    if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
+    // Tentativa 1: Direto (funciona se o servidor de imagem permitir CORS)
+    let blob;
+    try {
+      blob = await fetchWithProxy(url, false);
+    } catch (e) {
+      console.warn("Fetch direto falhou (provavelmente CORS), tentando via proxy...", e);
+      // Tentativa 2: Via Proxy
+      blob = await fetchWithProxy(url, true);
     }
-    const blob = await response.blob();
+
     return new Promise((resolve, reject) => {
         const reader = new FileReader();
         reader.onloadend = () => {
@@ -34,9 +49,8 @@ export const urlToBase64 = async (url: string): Promise<string> => {
         reader.readAsDataURL(blob);
     });
   } catch(error) {
-    console.error("Error fetching or converting image URL to Base64:", error);
-    // Fallback to a simple placeholder if fetch fails due to CORS or other issues
-    // This is a simple black square
+    console.error("Erro fatal ao converter imagem para Base64:", error);
+    // Retorna um pixel transparente em base64 para não quebrar a aplicação inteira
     return "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
   }
 };
