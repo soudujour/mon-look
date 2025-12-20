@@ -5,81 +5,81 @@ import { ACCESSORIES } from '../constants';
 export interface ProductResult {
     products: Accessory[];
     isLive: boolean;
+    storeName?: string;
 }
 
+/**
+ * Serviço responsável por sincronizar os produtos com a Nuvemshop.
+ * Ele tenta buscar o XML de produtos da loja ativa.
+ */
 export const getProducts = async (): Promise<ProductResult> => {
-  // Configuração de Timeout para não deixar o usuário esperando se a API falhar
-  const TIMEOUT_MS = 4000; 
+  const TIMEOUT_MS = 6000; 
 
   try {
-    const DOMAIN = 'soudujour.com.br';
-    const FEED_URL = `https://www.${DOMAIN}/xml-google-shopping`;
-    const isRunningOnOfficialSite = window.location.hostname.includes(DOMAIN);
+    // 1. Identificar a Loja (Pode vir via URL param ou via domínio atual)
+    const urlParams = new URLSearchParams(window.location.search);
+    const storeFromUrl = urlParams.get('store_domain');
+    
+    // Domínio padrão da Du Jour ou o domínio onde o app está rodando
+    const CURRENT_DOMAIN = storeFromUrl || window.location.hostname.replace('www.', '') || 'soudujour.com.br';
+    
+    // Na Nuvemshop, o feed de Google Shopping costuma estar nesta rota:
+    const FEED_URL = `https://www.${CURRENT_DOMAIN}/xml-google-shopping`;
+    
+    // Verificamos se estamos rodando no mesmo domínio para evitar CORS desnecessário
+    const isSameOrigin = window.location.hostname.includes(CURRENT_DOMAIN);
 
-    // Se não estiver no site oficial, usa Proxy.
-    // Nota: Proxies públicos como allorigins as vezes falham ou bloqueiam.
-    const finalUrl = isRunningOnOfficialSite
+    // Se não for a mesma origem, precisamos do proxy para ler o XML
+    const finalUrl = isSameOrigin
         ? `${FEED_URL}?t=${Date.now()}`
         : `https://api.allorigins.win/raw?url=${encodeURIComponent(FEED_URL)}`;
 
-    console.log(`Iniciando busca de produtos... (Oficial: ${isRunningOnOfficialSite})`);
+    console.log(`Sincronizando com Nuvemshop: ${CURRENT_DOMAIN}`);
 
-    // Fetch com Controller de Abortar (Timeout)
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), TIMEOUT_MS);
 
     const response = await fetch(finalUrl, { signal: controller.signal });
     clearTimeout(timeoutId);
 
-    if (!response.ok) {
-      throw new Error(`Falha HTTP: ${response.status}`);
-    }
+    if (!response.ok) throw new Error(`Status ${response.status}`);
 
     const xmlText = await response.text();
     const parser = new DOMParser();
     const xmlDoc = parser.parseFromString(xmlText, "text/xml");
     
-    // Verifica erro de parsing (comum se o proxy retornar JSON de erro ao invés de XML)
     if (xmlDoc.getElementsByTagName("parsererror").length > 0) {
-        throw new Error("O proxy retornou um conteúdo que não é XML válido.");
+        throw new Error("Erro ao processar feed da Nuvemshop.");
     }
 
     const items = xmlDoc.getElementsByTagName("item");
-    
-    if (items.length === 0) {
-        throw new Error("XML recebido mas nenhum item encontrado.");
-    }
-
     const products: Accessory[] = [];
 
-    const getTagValue = (parent: Element, tagName: string): string | null => {
-        let els = parent.getElementsByTagName(tagName);
-        if (els.length > 0 && els[0].textContent) return els[0].textContent;
-        els = parent.getElementsByTagName("g:" + tagName);
-        if (els.length > 0 && els[0].textContent) return els[0].textContent;
-        for (let i = 0; i < parent.children.length; i++) {
-            const child = parent.children[i];
-            if (child.tagName.endsWith(tagName) || child.nodeName.endsWith(tagName)) {
-                return child.textContent;
-            }
-        }
-        return null;
+    // Helper para extrair valores de tags (lidando com namespaces g:)
+    const getVal = (el: Element, tag: string) => {
+        const standard = el.getElementsByTagName(tag)[0]?.textContent;
+        if (standard) return standard;
+        const google = el.getElementsByTagName(`g:${tag}`)[0]?.textContent;
+        return google || null;
     };
 
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
-      const title = getTagValue(item, 'title');
-      const imageUrl = getTagValue(item, 'image_link');
+      const title = getVal(item, 'title');
+      const imageUrl = getVal(item, 'image_link');
+      const availability = getVal(item, 'availability');
 
-      if (title && imageUrl) {
+      // Apenas produtos em estoque
+      if (title && imageUrl && availability !== 'out of stock') {
         let type: AccessoryType | null = null;
         const nameLower = title.toLowerCase();
 
+        // Lógica de categorização baseada em palavras-chave no título
         if (nameLower.includes('anel') || nameLower.includes('aliança')) type = AccessoryType.Ring;
         else if (nameLower.includes('brinco') || nameLower.includes('argola') || nameLower.includes('ear')) type = AccessoryType.Earring;
-        else if (nameLower.includes('colar') || nameLower.includes('gravata') || nameLower.includes('escapulário') || nameLower.includes('pingente')) type = AccessoryType.Necklace;
+        else if (nameLower.includes('colar') || nameLower.includes('gravata') || nameLower.includes('pingente')) type = AccessoryType.Necklace;
         else if (nameLower.includes('choker') || nameLower.includes('gargantilha')) type = AccessoryType.Choker;
-        else if (nameLower.includes('pulseira') || nameLower.includes('bracelete') || nameLower.includes('tornozeleira')) type = AccessoryType.Bracelet;
+        else if (nameLower.includes('pulseira') || nameLower.includes('bracelete')) type = AccessoryType.Bracelet;
 
         if (type) {
           products.push({ name: title, type: type, imageUrl: imageUrl });
@@ -88,14 +88,17 @@ export const getProducts = async (): Promise<ProductResult> => {
     }
 
     if (products.length > 0) {
-      return { products: products, isLive: true };
+      return { 
+        products, 
+        isLive: true, 
+        storeName: CURRENT_DOMAIN.split('.')[0].toUpperCase() 
+      };
     }
     
-    throw new Error("Processamento do XML não gerou produtos válidos.");
+    throw new Error("Nenhum produto compatível encontrado no feed.");
 
   } catch (error) {
-    console.warn('Usando catálogo Offline devido a erro de conexão:', error);
-    // Retorna silenciosamente os produtos estáticos para a UI não quebrar
+    console.warn('Conexão Nuvemshop indisponível. Usando catálogo de segurança.', error);
     return { products: ACCESSORIES, isLive: false };
   }
 };

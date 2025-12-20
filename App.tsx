@@ -9,16 +9,30 @@ import { MainDisplay } from './components/MainDisplay';
 import { AccessorySelector } from './components/AccessorySelector';
 import { Login } from './components/Login';
 
-const INITIAL_CREDITS = 100;
-const COST_PER_SIMULATION = 10;
+// Domínios autorizados (onde o app entra direto no login de usuários)
+const AUTHORIZED_DOMAINS = ['soudujour.com.br', 'localhost'];
+
+const LOGO_SVG = `
+<svg width="100" height="100" viewBox="0 0 300 200" xmlns="http://www.w3.org/2000/svg">
+  <circle cx="150" cy="65" r="35" fill="none" stroke="#7da1b0" stroke-width="3"/>
+  <text x="150" y="140" font-family="Times New Roman, serif" font-size="60" fill="#7da1b0" text-anchor="middle">du jour</text>
+</svg>
+`;
 
 const App: React.FC = () => {
+  // 1. Estado de desbloqueio para domínios não oficiais (Senha Mestre)
+  const [isUnlocked, setIsUnlocked] = useState<boolean>(() => {
+    const hostname = window.location.hostname;
+    const isOfficial = AUTHORIZED_DOMAINS.some(domain => hostname.includes(domain));
+    return isOfficial || localStorage.getItem('dujour_master_key') === 'true';
+  });
+
+  const [masterPassword, setMasterPassword] = useState('');
+  const [masterError, setMasterError] = useState(false);
+
+  // 2. Estado de autenticação do usuário final (Código de Acesso do Login.tsx)
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
     return localStorage.getItem('dujour_auth') === 'true';
-  });
-  const [credits, setCredits] = useState<number>(() => {
-    const saved = localStorage.getItem('dujour_credits');
-    return saved ? parseInt(saved, 10) : INITIAL_CREDITS;
   });
 
   const [userImage, setUserImage] = useState<string | null>(null);
@@ -30,9 +44,17 @@ const App: React.FC = () => {
   const [activeCategory, setActiveCategory] = useState<AccessoryType>(AccessoryType.Ring);
   const [selectedAccessories, setSelectedAccessories] = useState<Accessory[]>([]);
 
-  useEffect(() => {
-    localStorage.setItem('dujour_credits', credits.toString());
-  }, [credits]);
+  const handleMasterSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    // Senha solicitada pelo usuário para permitir uso fora do domínio oficial
+    if (masterPassword === '1234') {
+      setIsUnlocked(true);
+      localStorage.setItem('dujour_master_key', 'true');
+    } else {
+      setMasterError(true);
+      setTimeout(() => setMasterError(false), 2000);
+    }
+  };
 
   const handleLogin = (success: boolean) => {
     if (success) {
@@ -44,6 +66,12 @@ const App: React.FC = () => {
   const handleLogout = () => {
     setIsAuthenticated(false);
     localStorage.removeItem('dujour_auth');
+    localStorage.removeItem('dujour_master_key');
+    // Força re-validar domínio se não for oficial
+    const hostname = window.location.hostname;
+    if (!AUTHORIZED_DOMAINS.some(domain => hostname.includes(domain))) {
+        setIsUnlocked(false);
+    }
   };
 
   const handleImageUpload = useCallback(async (file: File) => {
@@ -85,11 +113,6 @@ const App: React.FC = () => {
   };
 
   const handleSimulateLook = async () => {
-    if (credits < COST_PER_SIMULATION) {
-      setError(`Seus créditos acabaram. Recarregue para continuar.`);
-      return;
-    }
-
     if (!userImageData) {
       setError('Envie uma foto primeiro.');
       return;
@@ -100,7 +123,6 @@ const App: React.FC = () => {
       setError(null);
       const newImageBase64 = await tryOnAccessory(userImageData, userMimeType!, selectedAccessories);
       setGeneratedImage(`data:image/png;base64,${newImageBase64}`);
-      setCredits(prev => Math.max(0, prev - COST_PER_SIMULATION));
     } catch (err: any) {
       setError(err.message);
     } finally {
@@ -108,6 +130,39 @@ const App: React.FC = () => {
     }
   };
 
+  // CAMADA 1: Proteção de Domínio
+  if (!isUnlocked) {
+    return (
+      <div className="min-h-screen bg-[#fafafa] flex items-center justify-center p-6">
+        <div className="max-w-sm w-full bg-white rounded-[2.5rem] shadow-2xl p-10 border border-gray-100 animate-in fade-in zoom-in duration-500">
+          <div dangerouslySetInnerHTML={{ __html: LOGO_SVG }} className="mb-6 flex justify-center" />
+          <h1 className="text-center font-serif text-xl text-gray-800 mb-2">Ambiente Privado</h1>
+          <p className="text-center text-[10px] text-gray-400 uppercase tracking-widest mb-8 text-balance">Identificamos um acesso externo. Por favor, valide sua licença.</p>
+          
+          <form onSubmit={handleMasterSubmit} className="space-y-4">
+            <input 
+              type="password"
+              value={masterPassword}
+              onChange={(e) => setMasterPassword(e.target.value)}
+              placeholder="Digite a Senha"
+              className={`w-full bg-gray-50 border-2 ${masterError ? 'border-red-400' : 'border-gray-100'} rounded-2xl px-6 py-4 text-center text-lg font-bold tracking-[0.5em] focus:outline-none focus:border-[#7da1b0] transition-all`}
+            />
+            <button 
+              type="submit"
+              className="w-full py-4 bg-gray-900 text-white rounded-2xl font-bold uppercase tracking-widest text-[10px] shadow-lg hover:bg-black transition-all active:scale-95"
+            >
+              Liberar Provador
+            </button>
+          </form>
+          <p className="mt-8 text-[8px] text-gray-300 text-center uppercase tracking-[0.2em] leading-relaxed px-4">
+            Uso exclusivo Du Jour Acessórios.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  // CAMADA 2: Login do Usuário Final
   if (!isAuthenticated) {
     return <Login onLogin={handleLogin} />;
   }
@@ -116,9 +171,7 @@ const App: React.FC = () => {
     <div className="min-h-screen bg-[#fafafa] font-sans flex flex-col">
       <Header />
       <main className="flex-grow container mx-auto px-4 py-6 md:py-8 flex flex-col gap-6 max-w-6xl">
-        
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-            {/* Visualização da Imagem */}
             <div className="lg:col-span-7 xl:col-span-8 flex flex-col min-h-[50vh] lg:min-h-[75vh]">
               {userImage ? (
                 <MainDisplay 
@@ -144,7 +197,6 @@ const App: React.FC = () => {
               )}
             </div>
 
-            {/* Painel de Controle */}
             <div className="lg:col-span-5 xl:col-span-4 flex flex-col">
                {userImage ? (
                  <AccessorySelector 
@@ -155,15 +207,14 @@ const App: React.FC = () => {
                     onSimulate={handleSimulateLook}
                     onClearSelection={() => setSelectedAccessories([])}
                     isLoading={isLoading}
-                    credits={credits}
                  />
                ) : (
                 <div className="bg-white rounded-3xl border border-gray-100 h-full min-h-[300px] flex flex-col items-center justify-center p-10 text-center shadow-sm">
                     <div className="w-12 h-12 rounded-full bg-gray-50 flex items-center justify-center mb-4">
-                        <svg className="w-6 h-6 text-gray-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
+                        <svg className="w-6 h-6 text-[#7da1b0]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
                     </div>
-                    <h3 className="font-serif text-lg text-gray-500">Provador Du Jour</h3>
-                    <p className="text-[10px] text-gray-300 mt-2 uppercase tracking-widest">Saldo: {credits} créditos disponíveis</p>
+                    <h3 className="font-serif text-lg text-gray-500">Provador Nuvemshop</h3>
+                    <p className="text-[10px] text-gray-300 mt-2 uppercase tracking-widest">Sincronizado em tempo real com sua vitrine</p>
                 </div>
                )}
             </div>

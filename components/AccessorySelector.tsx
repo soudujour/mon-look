@@ -11,7 +11,6 @@ interface AccessorySelectorProps {
   onSimulate: () => void;
   onClearSelection: () => void;
   isLoading: boolean;
-  credits: number;
 }
 
 const BRAND_COLOR = "text-[#7da1b0]";
@@ -43,7 +42,7 @@ const AccessoryCard: React.FC<{
             )}
         </div>
         <div className="p-3 flex flex-col flex-grow border-t border-gray-50">
-            <h4 className="text-[10px] font-medium leading-tight text-gray-700 line-clamp-2">
+            <h4 className="text-[9px] font-bold leading-tight text-gray-600 line-clamp-2 uppercase tracking-tighter">
                 {accessory.name}
             </h4>
         </div>
@@ -57,15 +56,16 @@ export const AccessorySelector: React.FC<AccessorySelectorProps> = ({
     onToggleAccessory,
     onSimulate,
     onClearSelection,
-    isLoading,
-    credits
+    isLoading
 }) => {
   const [accessories, setAccessories] = useState<Accessory[]>([]);
   const [loadingProducts, setLoadingProducts] = useState(true);
+  const [isLive, setIsLive] = useState(false);
 
   useEffect(() => {
     getProducts().then(res => {
         setAccessories(res.products);
+        setIsLive(res.isLive);
         setLoadingProducts(false);
     });
   }, []);
@@ -77,15 +77,20 @@ export const AccessorySelector: React.FC<AccessorySelectorProps> = ({
     <div className="bg-white rounded-2xl shadow-xl flex flex-col h-full border border-gray-100 overflow-hidden relative">
         <div className="p-5 border-b border-gray-100 flex justify-between items-center bg-white">
             <div className="flex flex-col">
-                <span className="text-[10px] text-gray-400 font-bold uppercase tracking-widest">Saldo do Provador</span>
-                <span className={`text-xl font-serif ${BRAND_COLOR} font-bold`}>{credits} <small className="text-xs">créditos</small></span>
+                <div className="flex items-center gap-2">
+                   <span className="text-[10px] text-gray-400 font-bold uppercase tracking-widest">Vitrine</span>
+                   {isLive && (
+                       <span className="bg-green-100 text-green-600 text-[8px] px-1.5 py-0.5 rounded font-bold uppercase tracking-tighter animate-pulse">Live</span>
+                   )}
+                </div>
+                <span className={`text-xl font-serif ${BRAND_COLOR} font-bold`}>Du Jour</span>
             </div>
             {selectionCount > 0 && (
-                <button onClick={onClearSelection} className="text-[10px] text-red-400 font-bold uppercase">Limpar</button>
+                <button onClick={onClearSelection} className="text-[10px] text-red-400 font-bold uppercase hover:underline">Limpar</button>
             )}
         </div>
         
-        <div className="flex px-4 py-3 overflow-x-auto no-scrollbar gap-4">
+        <div className="flex px-4 py-3 overflow-x-auto no-scrollbar gap-4 bg-white sticky top-0 z-10">
             {Object.values(AccessoryType).map((cat) => (
                 <button
                     key={cat}
@@ -100,7 +105,7 @@ export const AccessorySelector: React.FC<AccessorySelectorProps> = ({
         <div className="flex-grow overflow-y-auto p-4 bg-gray-50/50 custom-scrollbar pb-40">
             <div className="grid grid-cols-2 gap-4">
                 {loadingProducts ? (
-                    <div className="col-span-2 text-center py-10 text-gray-300 text-xs uppercase tracking-widest animate-pulse">Carregando Vitrine...</div>
+                    <div className="col-span-2 text-center py-10 text-gray-300 text-xs uppercase tracking-widest animate-pulse">Sincronizando com Loja...</div>
                 ) : (
                     filtered.map((acc, i) => (
                         <AccessoryCard 
@@ -115,17 +120,14 @@ export const AccessorySelector: React.FC<AccessorySelectorProps> = ({
         </div>
 
         <div className="absolute bottom-0 left-0 right-0 p-5 bg-white/90 backdrop-blur-md border-t border-gray-100 space-y-3">
-            <div className="flex justify-between items-center text-[9px] font-bold uppercase text-gray-400">
-                <span>Custo: 10 créditos por look</span>
-            </div>
-            
             <button
               onClick={onSimulate}
-              disabled={isLoading || selectionCount === 0 || credits < 10}
-              className={`w-full py-4 rounded-xl text-white font-bold text-xs uppercase tracking-[0.2em] transition-all shadow-lg ${isLoading || selectionCount === 0 || credits < 10 ? 'bg-gray-200 shadow-none' : 'bg-gray-900 hover:bg-black active:scale-[0.98]'}`}
+              disabled={isLoading || selectionCount === 0}
+              className={`w-full py-4 rounded-xl text-white font-bold text-xs uppercase tracking-[0.2em] transition-all shadow-lg ${isLoading || selectionCount === 0 ? 'bg-gray-200 shadow-none' : 'bg-gray-900 hover:bg-black active:scale-[0.98]'}`}
             >
-              {isLoading ? 'Renderizando...' : `Simular Look (${selectionCount})`}
+              {isLoading ? 'Aguarde...' : `Ver no Corpo (${selectionCount})`}
             </button>
+            <p className="text-[8px] text-center text-gray-400 uppercase tracking-widest">Imagens geradas por Inteligência Artificial</p>
         </div>
     </div>
   );
