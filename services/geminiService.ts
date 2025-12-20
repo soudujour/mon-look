@@ -1,26 +1,28 @@
 
 import { GoogleGenAI, Modality } from '@google/genai';
 import { Accessory } from '../types';
-import { urlToBase64 } from '../utils/imageUtils';
-
-if (!process.env.API_KEY) {
-  throw new Error("API_KEY environment variable not set");
-}
-
-const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+import { urlToImageResult } from '../utils/imageUtils';
 
 export const tryOnAccessory = async (
-  userImageBase64: string,
+  userImageData: string,
+  userMimeType: string,
   accessories: Accessory[]
 ): Promise<string> => {
+  const apiKey = process.env.API_KEY;
+  if (!apiKey || apiKey === "undefined") {
+    throw new Error("Chave de API não configurada no ambiente.");
+  }
+
+  const ai = new GoogleGenAI({ apiKey });
+
   try {
     const parts = [];
 
-    // 1. Imagem do Usuário
+    // 1. Imagem do Usuário com MIME Type real
     parts.push({
       inlineData: {
-        mimeType: 'image/jpeg',
-        data: userImageBase64,
+        mimeType: userMimeType,
+        data: userImageData,
       },
     });
 
@@ -28,49 +30,44 @@ export const tryOnAccessory = async (
     const accessoryDescriptions: string[] = [];
     
     for (const acc of accessories) {
-        const accBase64 = await urlToBase64(acc.imageUrl);
-        parts.push({
-            inlineData: {
-                mimeType: 'image/jpeg',
-                data: accBase64,
-            }
-        });
-        accessoryDescriptions.push(`Type: ${acc.type}, Name: "${acc.name}"`);
+        try {
+            const res = await urlToImageResult(acc.imageUrl);
+            parts.push({
+                inlineData: {
+                    mimeType: res.mimeType,
+                    data: res.data,
+                }
+            });
+            accessoryDescriptions.push(`Product: ${acc.type} "${acc.name}"`);
+        } catch (e) {
+            console.warn(`Falha no acessório: ${acc.name}`, e);
+        }
     }
 
-    // 3. Prompt VTO "Doppl Style" - Foco extremo em Fotorrealismo
+    if (parts.length < 2) {
+        throw new Error("Não foi possível carregar as imagens dos acessórios.");
+    }
+
     const promptText = `
-      Act as a high-end Digital Retoucher and Virtual Try-On Engine for a luxury jewelry brand.
+      FASHION VTO TASK:
+      You are a high-end digital stylist for "Du Jour Jewelry". 
       
-      INPUT:
-      - Image 1: The Model (User).
-      - Subsequent Images: The Jewelry Products.
-
-      GOAL:
-      Composite the jewelry onto the Model so perfectly that it looks like a raw photograph taken in a studio.
-
-      STRICT VISUAL RULES:
-      1. **NO HALLUCINATIONS**: Do not change the model's face, hair, makeup, or background. Only add the jewelry.
-      2. **MATERIAL PHYSICS**: 
-         - Gold must reflect the skin tone and ambient light.
-         - Diamonds/Zircons must have sharp, bright specular highlights (scintillation).
-      3. **SKIN INTERACTION**:
-         - Cast realistic shadows *under* the jewelry onto the skin.
-         - For rings: The metal must not look like a sticker; show slight skin compression if tight, or gaps if loose.
-         - For necklaces: It must drape naturally over clavicles and muscles.
-      4. **OCCLUSION**:
-         - If hair or clothing covers the area where jewelry sits, the jewelry must be hidden behind it.
+      INSTRUCTION:
+      Take the person in Image 1 and realistically place the jewelry from the subsequent images on them. 
+      This is a professional fashion visualization.
       
-      OUTPUT:
-      - Return ONLY the final image.
-      - Maintain original resolution and aspect ratio.
-      - The result must be indistinguishable from reality.
+      SPECIFICS:
+      - Items to add: ${accessoryDescriptions.join(', ')}.
+      - Quality: High realism, match skin lighting and shadows.
+      - Safety: Professional jewelry try-on. Maintain the original image resolution and person's appearance.
+      
+      Return ONLY the final processed image.
     `;
 
     parts.push({ text: promptText });
 
     const response = await ai.models.generateContent({
-      model: 'gemini-2.5-flash-image', // Modelo otimizado para tarefas visuais rápidas e precisas
+      model: 'gemini-2.5-flash-image',
       contents: {
         parts: parts,
       },
@@ -79,15 +76,25 @@ export const tryOnAccessory = async (
       },
     });
 
+    if (!response.candidates?.[0]?.content?.parts) {
+        throw new Error("A IA não retornou uma imagem. Tente uma foto diferente ou com menos acessórios.");
+    }
+
     for (const part of response.candidates[0].content.parts) {
       if (part.inlineData) {
         return part.inlineData.data;
       }
     }
 
-    throw new Error('Nenhuma imagem foi gerada na resposta.');
-  } catch (error) {
-    console.error('Erro ao chamar a API Gemini:', error);
-    throw new Error('Não foi possível processar a imagem. Tente novamente em alguns instantes.');
+    throw new Error('A resposta não conteve dados de imagem.');
+  } catch (error: any) {
+    console.error('Erro na API Gemini:', error);
+    const apiError = typeof error.message === 'string' ? error.message : JSON.stringify(error);
+    
+    if (apiError.includes('400')) {
+        throw new Error("Erro de Processamento: A imagem enviada é muito grande ou incompatível. Tente tirar uma foto nova mais de perto.");
+    }
+    
+    throw new Error(`Erro no Provador: ${apiError}`);
   }
 };

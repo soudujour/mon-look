@@ -1,7 +1,7 @@
 
 import React, { useState, useCallback } from 'react';
 import { Accessory, AccessoryType } from './types';
-import { fileToBase64 } from './utils/imageUtils';
+import { fileToImageResult } from './utils/imageUtils';
 import { tryOnAccessory } from './services/geminiService';
 import { Header } from './components/Header';
 import { ImageUploader } from './components/ImageUploader';
@@ -10,25 +10,26 @@ import { AccessorySelector } from './components/AccessorySelector';
 
 const App: React.FC = () => {
   const [userImage, setUserImage] = useState<string | null>(null);
-  const [userImageBase64, setUserImageBase64] = useState<string | null>(null);
+  const [userImageData, setUserImageData] = useState<string | null>(null);
+  const [userMimeType, setUserMimeType] = useState<string | null>(null);
   const [generatedImage, setGeneratedImage] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [activeCategory, setActiveCategory] = useState<AccessoryType>(AccessoryType.Ring);
   
-  // Estado para armazenar múltiplos acessórios selecionados
   const [selectedAccessories, setSelectedAccessories] = useState<Accessory[]>([]);
 
   const handleImageUpload = useCallback(async (file: File) => {
     try {
       setIsLoading(true);
       setError(null);
-      const base64 = await fileToBase64(file);
+      const res = await fileToImageResult(file);
       const dataUrl = URL.createObjectURL(file);
       setUserImage(dataUrl);
-      setUserImageBase64(base64);
+      setUserImageData(res.data);
+      setUserMimeType(res.mimeType);
       setGeneratedImage(null);
-      setSelectedAccessories([]); // Reseta seleções ao mudar foto
+      setSelectedAccessories([]);
     } catch (err) {
       setError('Falha ao carregar a imagem. Tente novamente.');
       console.error(err);
@@ -41,23 +42,20 @@ const App: React.FC = () => {
     setSelectedAccessories(prev => {
         const exists = prev.find(a => a.name === accessory.name);
         if (exists) {
-            // Remove se já estiver selecionado
             return prev.filter(a => a.name !== accessory.name);
         } else {
-            // Limite de segurança: máximo 4 itens para não confundir a IA
-            if (prev.length >= 4) {
-                setError("Selecione no máximo 4 itens por vez para melhor qualidade.");
+            if (prev.length >= 3) {
+                setError("Selecione no máximo 3 itens para garantir o realismo.");
                 return prev;
             }
             setError(null);
-            // Adiciona à lista
             return [...prev, accessory];
         }
     });
   }, []);
 
   const handleSimulateLook = async () => {
-    if (!userImageBase64) {
+    if (!userImageData || !userMimeType) {
       setError('Por favor, envie uma foto primeiro.');
       return;
     }
@@ -70,13 +68,11 @@ const App: React.FC = () => {
     try {
       setIsLoading(true);
       setError(null);
-      // Chama o serviço passando a lista completa
-      const newImageBase64 = await tryOnAccessory(userImageBase64, selectedAccessories);
+      const newImageBase64 = await tryOnAccessory(userImageData, userMimeType, selectedAccessories);
       setGeneratedImage(`data:image/png;base64,${newImageBase64}`);
-    } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : 'Ocorreu um erro desconhecido.';
-      setError(errorMessage);
-      console.error(err);
+    } catch (err: any) {
+      setError(err.message || 'Ocorreu um erro ao processar sua imagem.');
+      console.error("App Error:", err);
     } finally {
       setIsLoading(false);
     }
@@ -85,11 +81,13 @@ const App: React.FC = () => {
   const handleClearAll = () => {
     setSelectedAccessories([]);
     setGeneratedImage(null);
+    setError(null);
   };
   
   const handleNewPhoto = () => {
     setUserImage(null);
-    setUserImageBase64(null);
+    setUserImageData(null);
+    setUserMimeType(null);
     setGeneratedImage(null);
     setError(null);
     setSelectedAccessories([]);
@@ -100,17 +98,16 @@ const App: React.FC = () => {
       <Header />
       <main className="flex-grow container mx-auto p-4 md:p-6 lg:p-8 flex flex-col">
         {error && (
-            <div className="bg-red-50 border border-red-200 text-red-600 px-4 py-3 rounded-lg shadow-sm flex justify-between items-center mb-6 text-sm" role="alert">
-                <div className="flex items-center">
-                    <svg className="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
-                    <span>{error}</span>
+            <div className="bg-red-50 border border-red-200 text-red-600 px-4 py-3 rounded-lg shadow-sm flex justify-between items-start mb-6 text-sm" role="alert">
+                <div className="flex items-start">
+                    <svg className="w-4 h-4 mr-2 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+                    <span className="flex-1">{error}</span>
                 </div>
-                <button onClick={() => setError(null)} className="text-red-400 hover:text-red-600">&times;</button>
+                <button onClick={() => setError(null)} className="text-red-400 hover:text-red-600 ml-4">&times;</button>
             </div>
         )}
         
         <div className="flex-grow grid grid-cols-1 lg:grid-cols-12 gap-6 h-full">
-            {/* Coluna Principal: Visualização (Estilo Doppl, maior destaque) */}
             <div className="lg:col-span-8 flex flex-col h-[60vh] lg:h-[80vh]">
               {userImage ? (
                 <MainDisplay 
@@ -136,7 +133,6 @@ const App: React.FC = () => {
               )}
             </div>
 
-            {/* Coluna Lateral: Controles */}
             <div className="lg:col-span-4 h-full flex flex-col min-h-[40vh]">
                {userImage ? (
                  <AccessorySelector 
