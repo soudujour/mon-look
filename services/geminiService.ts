@@ -1,16 +1,21 @@
 
-import { GoogleGenAI, Modality } from '@google/genai';
+import { GoogleGenAI } from '@google/genai';
 import { Accessory } from '../types';
 import { urlToImageResult } from '../utils/imageUtils';
 
+/**
+ * Serviço de Provador Virtual utilizando Gemini 2.5 Flash Image.
+ * Este modelo é otimizado para tarefas de edição e sobreposição rápida.
+ */
 export const tryOnAccessory = async (
   userImageData: string,
   userMimeType: string,
   accessories: Accessory[]
 ): Promise<string> => {
   const apiKey = process.env.API_KEY;
+  
   if (!apiKey || apiKey === "undefined") {
-    throw new Error("Chave de API não configurada no ambiente.");
+    throw new Error("Chave de API não detectada. Verifique as configurações do projeto.");
   }
 
   const ai = new GoogleGenAI({ apiKey });
@@ -18,7 +23,7 @@ export const tryOnAccessory = async (
   try {
     const parts = [];
 
-    // 1. Imagem do Usuário com MIME Type real
+    // 1. Imagem Base (A pessoa)
     parts.push({
       inlineData: {
         mimeType: userMimeType,
@@ -26,9 +31,8 @@ export const tryOnAccessory = async (
       },
     });
 
-    // 2. Imagens dos Acessórios
+    // 2. Referências dos Acessórios
     const accessoryDescriptions: string[] = [];
-    
     for (const acc of accessories) {
         try {
             const res = await urlToImageResult(acc.imageUrl);
@@ -38,63 +42,54 @@ export const tryOnAccessory = async (
                     data: res.data,
                 }
             });
-            accessoryDescriptions.push(`Product: ${acc.type} "${acc.name}"`);
+            accessoryDescriptions.push(`${acc.type}: "${acc.name}"`);
         } catch (e) {
-            console.warn(`Falha no acessório: ${acc.name}`, e);
+            console.warn(`Erro ao carregar ${acc.name}`);
         }
     }
 
-    if (parts.length < 2) {
-        throw new Error("Não foi possível carregar as imagens dos acessórios.");
-    }
-
+    // Prompt otimizado para o modelo Flash
     const promptText = `
-      FASHION VTO TASK:
-      You are a high-end digital stylist for "Du Jour Jewelry". 
+      TASK: Photorealistic jewelry overlay.
+      IMAGE 1: User photo.
+      FOLLOWING IMAGES: Accessories to try on.
       
-      INSTRUCTION:
-      Take the person in Image 1 and realistically place the jewelry from the subsequent images on them. 
-      This is a professional fashion visualization.
-      
-      SPECIFICS:
-      - Items to add: ${accessoryDescriptions.join(', ')}.
-      - Quality: High realism, match skin lighting and shadows.
-      - Safety: Professional jewelry try-on. Maintain the original image resolution and person's appearance.
-      
-      Return ONLY the final processed image.
+      INSTRUCTIONS:
+      - Place the accessories (${accessoryDescriptions.join(', ')}) on the person in Image 1.
+      - Maintain natural lighting, reflections, and perspective.
+      - Necklaces and Chokers go on the neck. Earrings on ears. Rings on fingers.
+      - Keep the original person exactly as they are, just add the items.
+      - Return ONLY the final high-resolution image.
     `;
 
     parts.push({ text: promptText });
 
     const response = await ai.models.generateContent({
-      model: 'gemini-2.5-flash-image',
-      contents: {
-        parts: parts,
-      },
+      model: 'gemini-2.5-flash-image', // Modelo mais acessível e rápido
+      contents: { parts },
       config: {
-        responseModalities: [Modality.IMAGE],
+        imageConfig: { 
+            aspectRatio: "1:1" 
+        }
       },
     });
 
     if (!response.candidates?.[0]?.content?.parts) {
-        throw new Error("A IA não retornou uma imagem. Tente uma foto diferente ou com menos acessórios.");
+        throw new Error("O modelo não conseguiu gerar a imagem. Tente uma foto com fundo mais simples.");
     }
 
-    for (const part of response.candidates[0].content.parts) {
-      if (part.inlineData) {
-        return part.inlineData.data;
-      }
-    }
+    const imagePart = response.candidates[0].content.parts.find(p => p.inlineData);
+    if (!imagePart) throw new Error("Resposta da IA não contém dados de imagem.");
 
-    throw new Error('A resposta não conteve dados de imagem.');
+    return imagePart.inlineData.data;
+
   } catch (error: any) {
-    console.error('Erro na API Gemini:', error);
-    const apiError = typeof error.message === 'string' ? error.message : JSON.stringify(error);
+    console.error('Gemini Service Error:', error);
     
-    if (apiError.includes('400')) {
-        throw new Error("Erro de Processamento: A imagem enviada é muito grande ou incompatível. Tente tirar uma foto nova mais de perto.");
+    if (error.message?.includes("403") || error.message?.includes("billing") || error.message?.includes("quota")) {
+        throw new Error("Limite de cota excedido. Se o erro persistir, verifique se sua chave API está vinculada a um projeto com faturamento ativo no Google Cloud.");
     }
     
-    throw new Error(`Erro no Provador: ${apiError}`);
+    throw new Error(error.message || "Erro inesperado ao simular acessório.");
   }
 };
